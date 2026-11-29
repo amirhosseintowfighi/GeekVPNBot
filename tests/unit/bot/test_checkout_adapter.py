@@ -7,12 +7,14 @@ between an order and the invoice that pays for it.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import uuid
 
 import pytest
 
 from geekvpn.application.bot import ports
+from geekvpn.domain.payments.errors import CheckoutInProgress
 from geekvpn.domain.payments.proof import PaymentProof
 from geekvpn.infrastructure.bot.checkout import BotCheckoutAdapter
 
@@ -154,7 +156,7 @@ def test_wallet_checkout_expires_the_session_before_provisioning() -> None:
     """
     import inspect
 
-    source = inspect.getsource(BotCheckoutAdapter.pay_from_wallet)
+    source = inspect.getsource(BotCheckoutAdapter._pay_from_wallet)
     assert "expire_all()" in source
     assert source.index("expire_all()") < source.index("provision(")
 
@@ -162,3 +164,90 @@ def test_wallet_checkout_expires_the_session_before_provisioning() -> None:
 async def test_an_unknown_customer_cannot_start_a_payment() -> None:
     with pytest.raises(LookupError):
         await build().begin_card(uuid.uuid4(), plan_id=uuid.uuid4())
+
+
+# -- a double tap on "pay from wallet" ----------------------------------------
+
+
+class _Cache:
+    def __init__(self) -> None:
+        self.items: dict[str, str] = {}
+
+    async def add_if_absent(self, key: str, value: str, *, ttl_seconds: int) -> bool:
+        if key in self.items:
+            return False
+        self.items[key] = value
+        return True
+
+    async def delete(self, key: str) -> None:
+        self.items.pop(key, None)
+
+
+class _BrokenCache(_Cache):
+    async def add_if_absent(self, key: str, value: str, *, ttl_seconds: int) -> bool:
+        raise ConnectionError("redis is down")
+
+
+def _slow_wallet(adapter: BotCheckoutAdapter, gate: asyncio.Event, calls: list[int]) -> None:
+    """Stand in for debit-and-provision: it takes a while, like a panel call."""
+
+    async def pay(user_id: uuid.UUID, **_: object) -> str:
+        calls.append(1)
+        await gate.wait()
+        return "card"
+
+    adapter._pay_from_wallet = pay  # type: ignore[method-assign,assignment]
+
+
+async def test_a_second_wallet_purchase_while_the_first_runs_is_refused() -> None:
+    adapter = build(bridge=KnownUser(), cache=_Cache())
+    gate, calls = asyncio.Event(), []
+    _slow_wallet(adapter, gate, calls)
+
+    first = asyncio.create_task(adapter.pay_from_wallet(uuid.uuid4(), plan_id=uuid.uuid4()))
+    await asyncio.sleep(0)
+    # A time limit, so a missing guard fails here instead of hanging: the
+    # second call would otherwise wait on the same gate as the first.
+    with pytest.raises(CheckoutInProgress):
+        await asyncio.wait_for(adapter.pay_from_wallet(uuid.uuid4(), plan_id=uuid.uuid4()), 1)
+    gate.set()
+    await first
+
+    assert calls == [1]
+
+
+async def test_buying_again_after_the_first_purchase_finished_works() -> None:
+    adapter = build(bridge=KnownUser(), cache=_Cache())
+    gate, calls = asyncio.Event(), []
+    gate.set()
+    _slow_wallet(adapter, gate, calls)
+
+    await adapter.pay_from_wallet(uuid.uuid4(), plan_id=uuid.uuid4())
+    await adapter.pay_from_wallet(uuid.uuid4(), plan_id=uuid.uuid4())
+
+    assert calls == [1, 1]
+
+
+async def test_a_failed_purchase_does_not_leave_the_customer_locked_out() -> None:
+    cache = _Cache()
+    adapter = build(bridge=KnownUser(), cache=cache)
+
+    async def fails(user_id: uuid.UUID, **_: object) -> str:
+        raise RuntimeError("panel down")
+
+    adapter._pay_from_wallet = fails  # type: ignore[method-assign,assignment]
+    with pytest.raises(RuntimeError):
+        await adapter.pay_from_wallet(uuid.uuid4(), plan_id=uuid.uuid4())
+
+    assert cache.items == {}
+
+
+async def test_with_redis_down_wallet_checkout_still_works() -> None:
+    adapter = build(bridge=KnownUser(), cache=_BrokenCache())
+    gate, calls = asyncio.Event(), []
+    gate.set()
+    _slow_wallet(adapter, gate, calls)
+
+    await adapter.pay_from_wallet(uuid.uuid4(), plan_id=uuid.uuid4())
+
+    assert calls == [1]

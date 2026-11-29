@@ -64,7 +64,7 @@ def test_the_order_is_committed_before_the_payment_scope_runs() -> None:
 
 def test_a_delivery_failure_keeps_the_order() -> None:
     """The order is the record of what the customer is owed."""
-    source = ast.unparse(_function("pay_from_wallet"))
+    source = ast.unparse(_function("_pay_from_wallet"))
 
     assert "except" in source, "a provisioning failure still propagates untouched"
     assert "commit" in source, "the failed state is never persisted"
@@ -84,7 +84,7 @@ def test_a_delivery_failure_keeps_the_cause_in_the_chain() -> None:
     underneath it is what says why nothing was delivered. Suppressing the cause
     produced a log line that repeated the apology and explained nothing.
     """
-    source = ast.unparse(_function("pay_from_wallet"))
+    source = ast.unparse(_function("_pay_from_wallet"))
 
     assert "from failure" in source or "raise DeliveryPending" not in source
     assert "from None" not in source

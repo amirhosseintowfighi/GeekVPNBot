@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next'
 import Script from 'next/script'
 
+import { AuthGate } from '@/components/auth/auth-gate'
 import { SkyBackdrop } from '@/components/brand/sky-backdrop'
 import { BottomNav } from '@/components/shell/bottom-nav'
 import { THEME_BOOTSTRAP } from '@/lib/shop'
@@ -11,7 +12,8 @@ export const metadata: Metadata = {
   title: 'GeekVPN',
   description:
     '\u0627\u06cc\u0646\u062a\u0631\u0646\u062a \u0628\u062f\u0648\u0646 \u0645\u0631\u0632\u060c \u0628\u0627 \u06a9\u06cc\u0641\u06cc\u062a \u062d\u0631\u0641\u0647\u200c\u0627\u06cc',
-  // The Mini App is opened from Telegram, never found in a search engine.
+  // Opened from Telegram, or by its link in a browser - never found in a
+  // search engine.
   robots: { index: false, follow: false },
 }
 
@@ -58,12 +60,17 @@ export default function RootLayout({
         <Providers>
           <SkyBackdrop />
 
-          <div className="relative mx-auto flex min-h-dvh w-full max-w-2xl flex-col">
-            {/* The room under the last card for the floating tab bar is
-                reserved by BottomNav itself, which knows when it is shown. */}
-            <main className="safe-top flex-1 px-4 pb-6 pt-2">{children}</main>
-            <BottomNav />
-          </div>
+          {/* Telegram, a signed-in browser, or a sign-in screen - decided on
+              the client, since only the webview knows whether initData exists.
+              The tab bar is inside it: a signed-out visitor has nowhere to go. */}
+          <AuthGate>
+            <div className="relative mx-auto flex min-h-dvh w-full max-w-2xl flex-col">
+              {/* The room under the last card for the floating tab bar is
+                  reserved by BottomNav itself, which knows when it is shown. */}
+              <main className="safe-top flex-1 px-4 pb-6 pt-2">{children}</main>
+              <BottomNav />
+            </div>
+          </AuthGate>
         </Providers>
       </body>
     </html>

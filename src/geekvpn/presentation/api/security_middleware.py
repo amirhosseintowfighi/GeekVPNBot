@@ -323,6 +323,12 @@ DEFAULT_ROUTE_POLICIES: Final[tuple[tuple[str, str], ...]] = (
     ("/api/v1/auth/set-password", "auth.refresh"),
     ("/api/v1/auth/refresh", "auth.refresh"),
     ("/api/v1/auth/telegram", "auth.telegram"),
+    # Browser sign-in for the Mini App. Refresh and logout are limited like
+    # `/auth/refresh`; the widget sign-in like any other Telegram login; the
+    # config the signed-out page reads like the catalogue it sits beside.
+    ("/api/v1/auth/web", "auth.refresh"),
+    ("/api/v1/auth/web/telegram-widget", "auth.telegram"),
+    ("/api/v1/auth/web/config", "catalog.browse"),
     ("/api/v1/auth/captcha", "auth.captcha"),
     ("/api/app/auth/link/start", "auth.app_link"),
     ("/api/app/auth/link/poll", "auth.app_poll"),

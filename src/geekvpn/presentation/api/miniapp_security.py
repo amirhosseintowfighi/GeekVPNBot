@@ -27,7 +27,7 @@ from __future__ import annotations
 import uuid
 from typing import Annotated, Any
 
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Request
 
 from geekvpn.application.bot.services import BotServices
 from geekvpn.application.identity.dto import UserProfile
@@ -40,6 +40,7 @@ from geekvpn.infrastructure.logging.setup import get_logger
 from geekvpn.infrastructure.security.telegram import TelegramSignatureVerifier
 from geekvpn.presentation.api.dependencies import ContainerDep
 from geekvpn.presentation.api.security import ScopeDep
+from geekvpn.presentation.api.web_session import WEB_ACCESS_COOKIE, require_same_origin
 
 #: The scheme Telegram's Mini App SDK uses. Compared case-insensitively because
 #: the SDK's own examples disagree with each other about the capitalisation.
@@ -68,6 +69,7 @@ def _credential(authorization: str | None) -> tuple[str, str]:
 
 
 async def current_mini_app_user(
+    request: Request,
     scope: ScopeDep,
     container: ContainerDep,
     authorization: Annotated[str | None, Header()] = None,
@@ -78,8 +80,23 @@ async def current_mini_app_user(
     A bad signature and an unknown scheme produce the same 401 with the same
     message: telling an attacker which half of the header was wrong is free
     information.
+
+    With no header at all, the browser session's cookie is the third way in
+    (see ``web_session``): the Mini App opened outside Telegram, after the
+    customer signed in with the Login Widget. It is an ordinary customer access
+    token and held to the Bearer rules, plus an origin check on writes because
+    a cookie, unlike a header, is attached by the browser on its own.
     """
     try:
+        cookie = request.cookies.get(WEB_ACCESS_COOKIE)
+        if authorization is None and cookie:
+            if shop:
+                # The browser session is the platform's own customer. Serving
+                # it under a shop's name would show that shop's customer our
+                # wallet and our prices.
+                raise AuthenticationError(_REQUIRED)
+            require_same_origin(request, container.settings)
+            return await _bearer_user(cookie, scope=scope, container=container)
         scheme, value = _credential(authorization)
         if scheme == BEARER:
             return await _bearer_user(value, scope=scope, container=container)

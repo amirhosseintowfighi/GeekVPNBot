@@ -23,9 +23,10 @@ with no order is a refund.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import timedelta, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,6 +46,7 @@ from geekvpn.application.bot.read_models import (
 )
 from geekvpn.application.catalog.quoting_service import QuotingService
 from geekvpn.application.payments.checkout_service import CheckoutRequest, CheckoutResult
+from geekvpn.application.ports.cache import Cache
 from geekvpn.application.ports.clock import Clock
 from geekvpn.application.provisioning.order_service import OrderService
 from geekvpn.application.provisioning.provisioning_service import ProvisioningService
@@ -52,7 +54,7 @@ from geekvpn.domain.catalog.errors import CouponExhausted
 from geekvpn.domain.catalog.money import Money
 from geekvpn.domain.catalog.pricing import PriceQuote
 from geekvpn.domain.payments.enums import PaymentMethod, PaymentState
-from geekvpn.domain.payments.errors import CardNotForNewCustomers
+from geekvpn.domain.payments.errors import CardNotForNewCustomers, CheckoutInProgress
 from geekvpn.domain.payments.invoice import InvoiceLine
 from geekvpn.domain.payments.payment import Payment
 from geekvpn.domain.payments.proof import PaymentProof
@@ -61,6 +63,7 @@ from geekvpn.domain.provisioning.order import Order
 from geekvpn.infrastructure.bot.readers import to_card
 from geekvpn.infrastructure.bot.sync_readers import SyncBridge
 from geekvpn.infrastructure.di.sync_scope import SyncScope
+from geekvpn.infrastructure.logging.setup import get_logger
 from geekvpn.infrastructure.persistence.repositories.catalog import (
     SqlAlchemyCouponRepository,
     SqlAlchemyPlanRepository,
@@ -71,12 +74,20 @@ from geekvpn.infrastructure.persistence.repositories.provisioning import (
 )
 
 #: MiB per GiB; plans are sold in GiB and orders record MiB.
+logger = get_logger(__name__)
+
 MIB_PER_GIB = 1024
 
 #: Gateway keys, matching the adapters in ``application/payments/adapters.py``.
 CARD = "card"
 CRYPTO = "crypto"
 WALLET = "wallet"
+
+#: One wallet purchase in flight per customer (see `_one_wallet_checkout`).
+#: Longer than any panel call provisioning makes, short enough that a process
+#: killed mid-purchase does not lock the customer out for long.
+_WALLET_IN_FLIGHT_PREFIX = "checkout:wallet:in_flight:"
+_WALLET_IN_FLIGHT_TTL_SECONDS = 120
 
 #: How far back to look for an unpaid card payment when a receipt photo
 #: arrives with no flow behind it. Anything older is a payment the
@@ -125,7 +136,11 @@ class BotCheckoutAdapter:
         #: Whether card-to-card is offered to somebody who has never bought.
         #: Fake receipts come almost entirely from accounts with no history.
         card_for_new_customers: Callable[[], Awaitable[bool]] | None = None,
+        #: Shared with the bot process, so one wallet purchase per customer is
+        #: in flight across both front-ends. None skips the guard (tests).
+        cache: Cache | None = None,
     ) -> None:
+        self._cache = cache
         self._daily_limit = daily_limit
         self._card_for_new = card_for_new_customers
         self._bridge = bridge
@@ -161,6 +176,58 @@ class BotCheckoutAdapter:
         transaction commits. Provisioning then runs here, so what the customer
         waits for is the panel rather than a reviewer.
         """
+        telegram_id = await self._require_telegram_id(user_id)
+        async with self._one_wallet_checkout(telegram_id):
+            return await self._pay_from_wallet(
+                user_id,
+                plan_id=plan_id,
+                coupon_code=coupon_code,
+                renews_subscription_id=renews_subscription_id,
+                custom_gib=custom_gib,
+            )
+
+    @contextlib.asynccontextmanager
+    async def _one_wallet_checkout(self, telegram_id: int) -> AsyncIterator[None]:
+        """Refuse a second wallet purchase while the first is still running.
+
+        Concurrent, not sequential: the key is dropped the moment the first
+        finishes, so buying two services one after the other still works. The
+        TTL only matters if a process dies holding it.
+
+        Fails open, like the rate limiter: with Redis down the guard is gone,
+        and checkout keeps working rather than refusing everybody.
+        """
+        if self._cache is None:
+            yield
+            return
+        key = f"{_WALLET_IN_FLIGHT_PREFIX}{telegram_id}"
+        try:
+            acquired = await self._cache.add_if_absent(
+                key, "1", ttl_seconds=_WALLET_IN_FLIGHT_TTL_SECONDS
+            )
+        except Exception:
+            logger.warning("checkout.wallet_guard_unavailable", exc_info=True)
+            yield
+            return
+        if not acquired:
+            raise CheckoutInProgress()
+        try:
+            yield
+        finally:
+            try:
+                await self._cache.delete(key)
+            except Exception:
+                logger.warning("checkout.wallet_guard_release_failed", exc_info=True)
+
+    async def _pay_from_wallet(
+        self,
+        user_id: uuid.UUID,
+        *,
+        plan_id: uuid.UUID,
+        coupon_code: str | None,
+        renews_subscription_id: str | None,
+        custom_gib: int | None,
+    ) -> SubscriptionCard:
         _, order = await self._begin(
             user_id,
             plan_id,

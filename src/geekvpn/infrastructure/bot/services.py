@@ -93,6 +93,7 @@ def build_bot_services(
             fetch_receipt=fetch_receipt,
             daily_limit=lambda: scope.settings_service.get(DAILY_PURCHASE_LIMIT),
             card_for_new_customers=lambda: scope.settings_service.get(CARD_FOR_NEW_CUSTOMERS),
+            cache=container.cache,
         ),
         trial=BotTrialAdapter(
             trial=scope.free_trial,

@@ -43,6 +43,7 @@ class FakeClock:
 class FakeContainer:
     clock = FakeClock()
     sync_sessions = None
+    cache = None
 
 
 class FakeScope:
