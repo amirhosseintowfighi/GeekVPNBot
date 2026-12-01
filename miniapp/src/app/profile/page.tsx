@@ -5,6 +5,7 @@ import Link from 'next/link'
 import useSWR from 'swr'
 import {
   ChevronLeft,
+  LogOut,
   HeadphonesIcon,
   HelpCircle,
   Pencil,
@@ -31,6 +32,8 @@ import {
 import { api, ApiError, fetcher } from '@/lib/api'
 import { faDate, faNumber, normalizeInput, toman } from '@/lib/fa'
 import { haptic } from '@/lib/telegram'
+import { AUTH_FA } from '@/lib/auth-copy'
+import { authMode, signOutOfBrowser } from '@/lib/session'
 import type { LoyaltyTier, ProfileSummary } from '@/lib/types'
 
 const MIN_NAME = 2
@@ -197,6 +200,8 @@ export default function ProfilePage() {
             <MenuRow href="/faq" icon={HelpCircle} label={'\u0633\u0648\u0627\u0644\u0627\u062a \u0645\u062a\u062f\u0627\u0648\u0644'} />
             <MenuRow href="/status" icon={Server} label={'\u0648\u0636\u0639\u06cc\u062a \u0633\u0631\u0648\u0631\u0647\u0627'} />
           </Card>
+
+          <BrowserSignOut />
         </div>
       )}
 
@@ -261,5 +266,33 @@ function MenuRow({
       {/* Points to the end of the line, which is the left edge in RTL. */}
       <ChevronLeft className="size-5 shrink-0 text-muted-foreground" aria-hidden />
     </Link>
+  )
+}
+
+/**
+ * Only in a browser. Inside Telegram there is nothing to sign out of - the
+ * webview's own identity is the session - so the button would do nothing.
+ */
+function BrowserSignOut() {
+  const [visible, setVisible] = React.useState(false)
+  const [busy, setBusy] = React.useState(false)
+
+  // After mount: the server cannot know which context the page is in.
+  React.useEffect(() => setVisible(authMode() === 'browser'), [])
+  if (!visible) return null
+
+  return (
+    <Button
+      variant="outline"
+      full
+      loading={busy}
+      onClick={async () => {
+        setBusy(true)
+        await signOutOfBrowser()
+      }}
+    >
+      <LogOut aria-hidden="true" />
+      {AUTH_FA.signOut}
+    </Button>
   )
 }

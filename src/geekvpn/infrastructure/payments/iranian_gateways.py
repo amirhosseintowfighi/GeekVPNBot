@@ -246,6 +246,9 @@ class ZibalGateway:
         result = int(body.get("result") or 0)
         # 100 verified, 201 already verified.
         if result in (100, 201):
+            mismatch = _zibal_mismatch(body, payment_id=payment_id, expected=expected)
+            if mismatch is not None:
+                return mismatch
             return VerificationResult(
                 outcome=VerificationOutcome.CONFIRMED,
                 reference=str(body.get("refNumber") or reference),
@@ -261,6 +264,39 @@ class ZibalGateway:
             destination=RefundDestination.WALLET,
             message_fa="بازگشت وجه این درگاه به کیف پول انجام می‌شه.",
         )
+
+
+def _zibal_mismatch(
+    body: dict[str, Any], *, payment_id: str, expected: Money
+) -> VerificationResult | None:
+    """A "paid" answer about some other amount or some other order.
+
+    Unlike ZarinPal and AqayePardakht, Zibal's verify takes no amount, so the
+    provider never refuses a mismatch on our behalf - it reports what it took
+    and the order it took it for. Both are read back here. The track id is
+    ours, issued for this payment's amount, so a difference should never
+    happen; if it ever does, a person looks at it (MISMATCH) rather than the
+    order being delivered for whatever was paid.
+    """
+    paid = body.get("amount")
+    if paid is not None:
+        try:
+            paid_rial = int(paid)
+        except (TypeError, ValueError):
+            paid_rial = -1
+        if paid_rial != expected.amount * RIAL_PER_TOMAN:
+            return VerificationResult(
+                outcome=VerificationOutcome.MISMATCH,
+                amount=Money(max(0, paid_rial) // RIAL_PER_TOMAN),
+                message_fa="مبلغ تأییدشدهٔ زیبال با مبلغ سفارش یکی نیست.",
+            )
+    order = body.get("orderId")
+    if order is not None and str(order) != payment_id:
+        return VerificationResult(
+            outcome=VerificationOutcome.MISMATCH,
+            message_fa="شناسهٔ سفارش در پاسخ زیبال با این پرداخت یکی نیست.",
+        )
+    return None
 
 
 @dataclass(slots=True)

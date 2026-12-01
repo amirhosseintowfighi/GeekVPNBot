@@ -86,6 +86,18 @@ class CardNotForNewCustomers(ConflictError):
     message = "پرداخت کارت‌به‌کارت بعد از اولین خرید فعال می‌شه. لطفاً از روش دیگه‌ای پرداخت کن."
 
 
+class CheckoutInProgress(ConflictError):
+    """A wallet purchase for this customer is already being processed.
+
+    A double tap on "pay from wallet" - in the bot or the Mini App - arrives as
+    two requests a few hundred milliseconds apart. Each saw enough balance,
+    each debited it, and the customer was sold the same plan twice.
+    """
+
+    code = "checkout_in_progress"
+    message = "خریدت در حال انجامه. چند لحظه صبر کن و نتیجه رو ببین، لازم نیست دوباره بزنی."
+
+
 class DuplicateReceipt(ConflictError):
     """The same receipt file or transaction hash was submitted twice.
 

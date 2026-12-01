@@ -46,6 +46,49 @@ a browser history, a proxy log, or a screenshot is a permanent login. 24 hours
 is Telegram's own recommendation and matches how long a Mini App session is
 realistically kept open.
 
+### The Mini App in an ordinary browser (Login Widget)
+
+The Mini App's link also opens in Chrome or Safari, where there is no
+initData. `miniapp/src/components/auth/auth-gate.tsx` notices (Telegram's SDK
+defines `window.Telegram.WebApp` in a plain browser too, so the test is
+"initData is empty", not "the SDK exists") and draws a sign-in page instead of
+a screen of 401s.
+
+1. `GET /api/v1/auth/web/config` says whether the widget is on
+   (`TELEGRAM__LOGIN_WIDGET_ENABLED=true` *and* `TELEGRAM__BOT_USERNAME` set)
+   and names the bot. Off, the page explains and links to the bot.
+2. Telegram's widget (JS-callback mode, `data-onauth`, so the signed answer is
+   never in a URL) returns `{id, first_name, ..., auth_date, hash}`.
+3. `POST /api/v1/auth/web/telegram-widget` verifies the widget HMAC, spends the
+   `hash` once in Redis (a replayed payload is a 401), requires the request's
+   `Origin` to be the Mini App's own, and finds or creates the customer by
+   Telegram id in the platform's shop - the same account the Mini App uses.
+4. The token pair goes into two `HttpOnly; SameSite=Strict` cookies
+   (`Secure` when deployed): `geekvpn_web_access` on `/api/`,
+   `geekvpn_web_refresh` on `/api/v1/auth/web/` only. Neither is in the body.
+5. `/api/miniapp/*` accepts that cookie when no `Authorization` header is sent,
+   with the Bearer rules plus an origin check on every write. It is refused
+   together with `X-Shop`: the browser session is the platform's customer.
+6. `POST /api/v1/auth/web/refresh` rotates (same reuse detection as
+   `/auth/refresh`); `POST /api/v1/auth/web/logout` revokes the session and
+   clears both cookies.
+
+Prerequisites before switching it on: BotFather `/setdomain` for the bot with
+the Mini App's host, and the Mini App host serving
+`security-headers-miniapp.conf` (its `Cross-Origin-Opener-Policy` is
+`same-origin-allow-popups`; `same-origin` cuts the widget's popup off from the
+page). A reseller's shop has no browser sign-in: its customers are separate
+accounts signed by the shop's own bot.
+
+### A Mini App left open past the per-request window
+
+Telegram does not refresh initData while the Mini App stays open, and the
+per-request window is 15 minutes. On the first 401 the client exchanges the
+same initData (still inside the 24-hour login window) at
+`/api/v1/auth/telegram/mini-app` once, keeps the pair in memory only, and uses
+`Bearer` for the rest of the visit. A shop's initData cannot be exchanged
+there, so a shop visit that old is told to close and reopen.
+
 ### Android app (approved in the bot)
 
 The app has no Telegram signature of its own, so the bot vouches for it:

@@ -5,15 +5,15 @@
  * error shaping, and Persian error copy are decided once instead of at every
  * call site.
  *
- * Auth: every request carries the raw Telegram initData string in an
- * Authorization header. The backend re-verifies its HMAC signature against the
- * bot token on each request. There is no session cookie and no client-side
- * token to steal, and the browser cannot forge the header because it never
- * has the bot token.
+ * Auth is decided in `session.ts`: Telegram initData (re-verified by the
+ * backend on every request), an in-memory access token once that initData is
+ * too old for per-request use, or - in an ordinary browser - an HttpOnly
+ * session cookie the page cannot read. A 401 is renewed once and retried;
+ * after that the sign-in screen takes over.
  */
 
 import { shopId } from '@/lib/shop'
-import { getInitData } from './telegram'
+import { announceSignedOut, authorizationHeader, renewSession } from './session'
 import type {
   CardPaymentDetails,
   CouponPreview,
@@ -63,6 +63,24 @@ const GENERIC_ERROR =
 const OFFLINE_ERROR =
   '\u0627\u062a\u0635\u0627\u0644 \u0628\u0647 \u0627\u06cc\u0646\u062a\u0631\u0646\u062a \u0628\u0631\u0642\u0631\u0627\u0631 \u0646\u06cc\u0633\u062a.'
 
+function send(path: string, init: RequestInit): Promise<Response> {
+  return fetch(`${BASE_URL}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      // initData or an access token inside Telegram; nothing at all in a
+      // browser, where the HttpOnly session cookie goes by itself.
+      ...authorizationHeader(),
+      // A reseller's shop: the server verifies the initData with that
+      // shop's bot and serves that shop's prices. Absent in our own app.
+      ...(shopId() ? { 'X-Shop': shopId() as string } : {}),
+      ...(init.headers ?? {}),
+    },
+    credentials: 'same-origin',
+    cache: 'no-store',
+  })
+}
+
 async function request<T>(
   path: string,
   init: RequestInit = {},
@@ -70,19 +88,16 @@ async function request<T>(
   let response: Response
 
   try {
-    response = await fetch(`${BASE_URL}${path}`, {
-      ...init,
-      headers: {
-        'Content-Type': 'application/json',
-        // `tma` is the scheme Telegram documents for Mini App init data.
-        Authorization: `tma ${getInitData()}`,
-        // A reseller's shop: the server verifies the initData with that
-        // shop's bot and serves that shop's prices. Absent in our own app.
-        ...(shopId() ? { 'X-Shop': shopId() as string } : {}),
-        ...(init.headers ?? {}),
-      },
-      cache: 'no-store',
-    })
+    response = await send(path, init)
+    if (response.status === 401) {
+      // An expired credential, not a wrong request: renew it once and ask
+      // again. Without this, a Mini App left open for fifteen minutes - the
+      // time a card transfer takes - failed on every screen it came back to.
+      if (await renewSession()) {
+        response = await send(path, init)
+      }
+      if (response.status === 401) announceSignedOut()
+    }
   } catch {
     // A network failure is not an API error, and phrasing it as one sends
     // people to support for a problem support cannot fix.

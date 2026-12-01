@@ -50,6 +50,7 @@ from geekvpn.presentation.api.routers import (
     miniapp,
     reseller,
     reseller_applications,
+    web_auth,
 )
 from geekvpn.presentation.api.routers import (
     settings as settings_router,
@@ -218,6 +219,9 @@ def create_app(
     app.include_router(health.router)
     app.include_router(meta.router, prefix=API_V1_PREFIX)
     app.include_router(auth.router, prefix=API_V1_PREFIX)
+    # The Mini App opened in an ordinary browser: Telegram Login Widget in,
+    # HttpOnly cookies out. Under /auth so it shares the login rate limits.
+    app.include_router(web_auth.router, prefix=API_V1_PREFIX)
     app.include_router(admin_auth.router, prefix=API_V1_PREFIX)
     app.include_router(admin_users.router, prefix=API_V1_PREFIX)
     app.include_router(catalog.router, prefix=API_V1_PREFIX)

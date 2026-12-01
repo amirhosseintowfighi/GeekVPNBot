@@ -182,6 +182,33 @@ def test_a_refusal_is_declined(posted, gateway: Any, reply: dict[str, Any]):
     assert result.outcome is VerificationOutcome.DECLINED
 
 
+def test_zibal_confirming_a_different_amount_goes_to_a_person(posted):
+    """Zibal's verify takes no amount, so nothing on its side refuses a
+    shortfall. What it says it took is compared with what the order costs."""
+    posted({"result": 100, "refNumber": 5, "amount": 10_000, "orderId": "p1"})
+
+    result = G.ZibalGateway(merchant_id="m").verify(payment_id="p1", reference="A1", expected=PRICE)
+
+    assert result.outcome is VerificationOutcome.MISMATCH
+    assert result.amount == Money(1_000)
+
+
+def test_zibal_confirming_another_order_goes_to_a_person(posted):
+    posted({"result": 100, "refNumber": 5, "amount": 500_000, "orderId": "someone-else"})
+
+    result = G.ZibalGateway(merchant_id="m").verify(payment_id="p1", reference="A1", expected=PRICE)
+
+    assert result.outcome is VerificationOutcome.MISMATCH
+
+
+def test_zibal_confirming_the_right_amount_and_order_is_paid(posted):
+    posted({"result": 100, "refNumber": 5, "amount": 500_000, "orderId": "p1"})
+
+    result = G.ZibalGateway(merchant_id="m").verify(payment_id="p1", reference="A1", expected=PRICE)
+
+    assert result.outcome is VerificationOutcome.CONFIRMED
+
+
 @pytest.mark.parametrize("gateway", [G.ZarinPalGateway, G.ZibalGateway, G.AqayePardakhtGateway])
 def test_an_unreachable_provider_is_inconclusive_not_failed(
     monkeypatch: pytest.MonkeyPatch, gateway: Any

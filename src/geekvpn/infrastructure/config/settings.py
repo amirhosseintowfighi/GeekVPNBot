@@ -186,6 +186,13 @@ class TelegramSettings(Section):
     #: bot of its own to ask. Empty disables app sign-in (the start endpoint
     #: answers 503) rather than handing out a link to nowhere.
     bot_username: str = ""
+    #: Whether the Mini App, opened in an ordinary browser, offers Telegram's
+    #: Login Widget. Off by default because the widget only works once the
+    #: bot's domain is linked in BotFather (`/setdomain`) to the host that
+    #: serves the Mini App; switched on before that, the button shows Telegram's
+    #: "Bot domain invalid" and the customer is stuck on it. Off, the browser
+    #: page still explains itself and links back into Telegram.
+    login_widget_enabled: bool = False
     #: Sticker pack the bot decorates its screens from, by set name - the
     #: part after `t.me/addstickers/`. Empty disables stickers entirely.
     #:
