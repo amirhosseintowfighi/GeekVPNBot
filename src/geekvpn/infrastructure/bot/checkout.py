@@ -60,6 +60,7 @@ from geekvpn.domain.payments.payment import Payment
 from geekvpn.domain.payments.proof import PaymentProof
 from geekvpn.domain.provisioning.errors import DailyPurchaseLimitReached, DeliveryPending
 from geekvpn.domain.provisioning.order import Order
+from geekvpn.domain.provisioning.subscription import Subscription
 from geekvpn.infrastructure.bot.readers import to_card
 from geekvpn.infrastructure.bot.sync_readers import SyncBridge
 from geekvpn.infrastructure.di.sync_scope import SyncScope
@@ -470,6 +471,29 @@ class BotCheckoutAdapter:
 
     # -- internals ---------------------------------------------------------
 
+    async def _renewal_target(self, raw: str) -> Subscription | None:
+        """The service being renewed, whichever way its id was written.
+
+        Provisioning stores `uuid4().hex`; a service adopted from a link keeps
+        the dashed form. The service card turns either into a UUID, and the
+        renew button and the Mini App send it back as `str(uuid)` - dashed - so
+        a provisioned service was "not this customer's" and its renewal failed
+        before anything was charged, with the generic apology.
+        """
+        found = await self._subscriptions.get(raw)
+        if found is not None:
+            return found
+        try:
+            parsed = uuid.UUID(raw)
+        except ValueError:
+            return None
+        for spelling in (parsed.hex, str(parsed)):
+            if spelling != raw:
+                found = await self._subscriptions.get(spelling)
+                if found is not None:
+                    return found
+        return None
+
     async def _begin(
         self,
         user_id: uuid.UUID,
@@ -494,9 +518,12 @@ class BotCheckoutAdapter:
             # The id arrives from a callback or a request body, and a renewal
             # rewrites the target's quota outright. Unchecked, anyone could
             # buy a 20GB renewal onto a stranger's 100GB service and shrink it.
-            target = await self._subscriptions.get(renews)
+            target = await self._renewal_target(renews)
             if target is None or target.user_id != telegram_id:
                 raise LookupError(f"No subscription {renews} for this customer.")
+            # The stored spelling from here on: provisioning finds the service
+            # again by the id on the order.
+            renews = target.id
         if renews is None:
             await self._check_daily_limit(telegram_id)
         # Read from order history rather than defaulted. Left False, a

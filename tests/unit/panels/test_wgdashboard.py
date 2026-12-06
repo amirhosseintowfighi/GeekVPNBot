@@ -23,7 +23,10 @@ from tests.panel_fakes import PANEL_ID, FakePanelServer
 pytestmark = pytest.mark.unit
 
 GIB = 1024**3
-EXPIRY = datetime(2026, 12, 1, tzinfo=UTC)
+#: Far in the future on purpose. It was 2026-12-01, and once that date
+#: passed the adapter rightly read the account as expired and renewed from
+#: today, so two tests failed on the calendar rather than on the code.
+EXPIRY = datetime(2036, 12, 1, tzinfo=UTC)
 
 
 class Dashboard:
@@ -137,7 +140,7 @@ async def test_a_new_account_is_a_named_peer_with_its_limits_as_jobs() -> None:
     account = await build(dashboard).create_account(spec(), idempotency_key="k1")
 
     assert account.state is AccountState.ACTIVE
-    assert dashboard.jobs("gv14050042") == {"total_data": "30.000", "date": "2026-12-01 00:00:00"}
+    assert dashboard.jobs("gv14050042") == {"total_data": "30.000", "date": "2036-12-01 00:00:00"}
     assert account.usage.quota.total_bytes == 30 * GIB
     assert account.expires_at == EXPIRY
     assert set(dashboard.keys) == {"secret-key"}
@@ -199,7 +202,7 @@ async def test_renewing_moves_the_date_job_instead_of_adding_one() -> None:
         adapter.ref("gv14050042"), extend_by=timedelta(days=30), idempotency_key="k2"
     )
 
-    assert dashboard.jobs("gv14050042")["date"] == "2026-12-31 00:00:00"
+    assert dashboard.jobs("gv14050042")["date"] == "2036-12-31 00:00:00"
     assert renewed.expires_at == EXPIRY + timedelta(days=30)
 
 
