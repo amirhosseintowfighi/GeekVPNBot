@@ -140,7 +140,9 @@ class _Subscriptions:
         return SimpleNamespace(id=subscription_id, user_id=555)
 
 
-async def _checkout(service: QuotingService) -> tuple[BotCheckoutAdapter, _Orders]:
+async def _checkout(
+    service: QuotingService, subscriptions: object | None = None
+) -> tuple[BotCheckoutAdapter, _Orders]:
     orders = _Orders()
     adapter = BotCheckoutAdapter(  # type: ignore[arg-type]
         bridge=_Bridge(),
@@ -151,7 +153,7 @@ async def _checkout(service: QuotingService) -> tuple[BotCheckoutAdapter, _Order
         session=_Session(),
         plans=object(),
         coupons=object(),
-        subscriptions=_Subscriptions(),
+        subscriptions=subscriptions or _Subscriptions(),
         clock=FakeClock(),
         jalali_year=1405,
     )
@@ -179,3 +181,44 @@ async def test_a_typed_volume_can_renew_a_service() -> None:
     assert orders.placed["is_renewal"] is True
     assert orders.placed["renews_subscription_id"] == "sub-1"
     assert orders.placed["traffic_mib"] == 35 * 1024
+
+
+class _StoredAsProvisioned:
+    """One service, under the dash-less id provisioning gives it."""
+
+    def __init__(self, stored_id: str, owner: int = 555) -> None:
+        self.rows = {stored_id: SimpleNamespace(id=stored_id, user_id=owner)}
+
+    async def get(self, subscription_id: str) -> SimpleNamespace | None:
+        return self.rows.get(subscription_id)
+
+
+@pytest.mark.parametrize("written", ["dashed", "hex", "upper"])
+async def test_a_renewal_finds_the_service_however_its_id_is_written(written: str) -> None:
+    """Provisioning stores `uuid4().hex`; the service card turns it into a UUID
+    and the renew button sent it back as `str(uuid)` - with dashes - so the
+    checkout found no such service and every renewal of a provisioned service
+    ended in "something went wrong". The order must carry the stored id, too:
+    provisioning looks the service up again by it."""
+    stored = uuid.uuid4()
+    service, ids = await _shop()
+    adapter, orders = await _checkout(service, _StoredAsProvisioned(stored.hex))
+    sent = {"dashed": str(stored), "hex": stored.hex, "upper": str(stored).upper()}[written]
+
+    with pytest.raises(_Reached):
+        await adapter.begin_card(
+            uuid.uuid4(), plan_id=ids["20/30"], custom_gib=35, renews_subscription_id=sent
+        )
+
+    assert orders.placed["renews_subscription_id"] == stored.hex
+
+
+async def test_someone_elses_service_is_still_refused_in_either_spelling() -> None:
+    stored = uuid.uuid4()
+    service, ids = await _shop()
+    adapter, _ = await _checkout(service, _StoredAsProvisioned(stored.hex, owner=999))
+
+    with pytest.raises(LookupError):
+        await adapter.begin_card(
+            uuid.uuid4(), plan_id=ids["20/30"], custom_gib=35, renews_subscription_id=str(stored)
+        )
