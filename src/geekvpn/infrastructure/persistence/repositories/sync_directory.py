@@ -11,6 +11,7 @@ becomes twenty-six round trips, and the panel already renders in one.
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -32,6 +33,9 @@ class Person:
     telegram_id: int
     display_name: str
     username: str | None
+    #: The customer's own id: what the user page opens, and so what a row's
+    #: link carries. The Telegram id alone answered 422 there.
+    customer_id: uuid.UUID | None = None
 
     @property
     def handle(self) -> str | None:
@@ -52,7 +56,20 @@ class SyncUserDirectory:
             .scalars()
             .all()
         )
-        return {row.telegram_id: person_of(row) for row in rows}
+        return people_of(rows)
+
+
+def people_of(rows: Iterable[UserModel]) -> dict[int, Person]:
+    """One person per Telegram id, the platform's own customer first.
+
+    The same id can be a customer here and in a reseller's shop. A queue row
+    only stores the id, so the platform's row is the one it most likely means
+    - and picking it every time keeps the answer the same between reads.
+    """
+    people: dict[int, Person] = {}
+    for row in sorted(rows, key=lambda row: row.reseller_id is None):
+        people[row.telegram_id] = person_of(row)
+    return people
 
 
 def person_of(row: UserModel) -> Person:
@@ -63,7 +80,8 @@ def person_of(row: UserModel) -> Person:
         # worse than one labelled with a number an agent can search for.
         display_name=" ".join(parts) or (row.username or str(row.telegram_id)),
         username=row.username,
+        customer_id=row.id,
     )
 
 
-__all__ = ["Person", "SyncUserDirectory", "person_of"]
+__all__ = ["Person", "SyncUserDirectory", "people_of", "person_of"]

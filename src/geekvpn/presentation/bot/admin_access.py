@@ -59,6 +59,8 @@ ACTION_PERMISSIONS: dict[str, Permission | None] = {
     "app_no": Permission.RESELLERS_WRITE,
     # customers
     "find": Permission.USERS_READ,
+    # A customer's card, from a ticket or a list of matches: what "find" shows.
+    "cust": Permission.USERS_READ,
     "message": Permission.USERS_WRITE,
     "suspend": Permission.USERS_SUSPEND,
     "reinstate": Permission.USERS_SUSPEND,

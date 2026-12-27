@@ -13,6 +13,7 @@ path is a recovery path nobody has tested.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
 from typing import Annotated
 
@@ -37,6 +38,9 @@ class OrderResponse(ApiModel):
     #: have; the id itself is always there, so the row stays usable.
     customer_name: str | None = None
     customer_username: str | None = None
+    #: The customer's own id, for the link to their page. Null for an order
+    #: whose customer has no row here.
+    customer_id: uuid.UUID | None = None
     state: OrderState
     plan_id: str
     plan_name_fa: str
@@ -61,6 +65,7 @@ class OrderResponse(ApiModel):
             user_id=order.user_id,
             customer_name=person.display_name if person else None,
             customer_username=person.username if person else None,
+            customer_id=person.customer_id if person else None,
             state=order.state,
             plan_id=order.plan_id,
             plan_name_fa=order.plan_name_fa,

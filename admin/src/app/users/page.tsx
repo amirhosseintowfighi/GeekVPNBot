@@ -133,6 +133,13 @@ export default function UsersPage() {
                             @{user.username}
                           </span>
                         ) : null}
+                        {/* The same Telegram id can be ours and a reseller's
+                            customer: two rows, otherwise identical. */}
+                        {user.resellerId ? (
+                          <Badge variant="outline" className="ms-1">
+                            {'مشتری نماینده'}
+                          </Badge>
+                        ) : null}
                       </TableCell>
 
                       <TableCell>

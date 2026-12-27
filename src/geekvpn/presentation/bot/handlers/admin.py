@@ -531,6 +531,9 @@ async def on_ticket(
                     K.btn(A.BTN_REPLY, AdminCB(action="reply", ref=ticket_id), style=K.GO),
                     K.btn(A.BTN_CLOSE_TICKET, AdminCB(action="close", ref=ticket_id), style=K.NO),
                 ],
+                # The person behind the ticket, a tap away: the card used to
+                # show their id and nothing to open.
+                [K.btn(A.BTN_OPEN_CUSTOMER, AdminCB(action="cust", ref=str(summary.user_id)))],
                 [K.btn(A.BTN_BACK, AdminCB(action="tickets"))],
             ]
         ),
@@ -1069,8 +1072,21 @@ async def on_find_id(
 
     telegram_id = _telegram_id_from(message)
     if telegram_id is None:
-        await answer(message, A.ADD_ADMIN_BAD_ID)
-        return
+        # A username or a name: the panel's search, our own customers only -
+        # the card and everything on it act in the platform's shop.
+        matches = await customers_matching(scope.users, message.text or "")
+        if len(matches) != 1:
+            await state.clear()
+            if not matches:
+                await answer(message, A.CUSTOMER_NOT_FOUND, reply_markup=K.main_menu())
+                return
+            rows = [
+                [K.btn(_customer_label(match), AdminCB(action="cust", ref=str(match.telegram_id)))]
+                for match in matches
+            ]
+            await answer(message, A.CUSTOMER_PICK, reply_markup=K.stack(rows))
+            return
+        telegram_id = matches[0].telegram_id
 
     await state.clear()
     card = await _customer_card(scope, container, telegram_id)
@@ -1079,6 +1095,42 @@ async def on_find_id(
         return
     body, markup = card
     await answer(message, body, reply_markup=markup)
+
+
+#: Buttons, not a page: a name that matches more than this is too short.
+CUSTOMER_MATCH_LIMIT = 8
+
+
+async def customers_matching(users: Any, text: str) -> list[Any]:
+    """The platform's customers a typed username or name finds."""
+    found, _ = await users.search(query=text, limit=CUSTOMER_MATCH_LIMIT * 2)
+    return [user for user in found if user.reseller_id is None][:CUSTOMER_MATCH_LIMIT]
+
+
+def _customer_label(user: Any) -> str:
+    handle = f" @{user.username}" if user.username else ""
+    return f"{user.display_name}{handle}"
+
+
+@router.callback_query(AdminCB.filter(F.action == "cust"))
+async def on_customer(
+    query: CallbackQuery,
+    callback_data: AdminCB,
+    container: Container,
+    scope: Any = None,
+    user: Any = None,
+) -> None:
+    """One customer's card, from a ticket or a list of matches."""
+    if await _guard(scope, user) is None:
+        await toast(query, A.NOT_AN_ADMIN, alert=True)
+        return
+    await toast(query)
+    card = await _customer_card(scope, container, int(callback_data.ref))
+    if card is None:
+        await safe_edit(query, A.CUSTOMER_NOT_FOUND, markup=_back())
+        return
+    body, markup = card
+    await safe_edit(query, body, markup=markup)
 
 
 async def _customer_card(

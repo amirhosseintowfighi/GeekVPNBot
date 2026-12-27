@@ -30,6 +30,33 @@ from geekvpn.presentation.api.security import ScopeDep, requires
 
 router = APIRouter(prefix="/admin/customers", tags=["administration"])
 
+_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+
+
+async def customer_by_ref(users: Any, ref: str) -> User | None:
+    """The customer a link or a pasted value names: their id, or a Telegram id.
+
+    The user page is opened from the users list (an id), and from tickets,
+    orders and the bot, which only know a Telegram id - those links answered
+    422 here. A Telegram id is the platform's own customer: the same id can
+    also be somebody in a reseller's shop, who is opened by their id.
+    """
+    try:
+        return await users.get(uuid.UUID(ref))  # type: ignore[no-any-return]
+    except ValueError:
+        pass
+    digits = ref.strip().translate(_DIGITS)
+    if digits.isdigit():
+        return await users.get_by_telegram_id(int(digits))  # type: ignore[no-any-return]
+    return None
+
+
+async def _customer(scope: Any, ref: str) -> User:
+    user = await customer_by_ref(scope.users, ref)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Customer not found.")
+    return user
+
 
 class CustomerResponse(ApiModel):
     id: uuid.UUID
@@ -43,6 +70,10 @@ class CustomerResponse(ApiModel):
     suspended_reason: str | None
     last_seen_at: datetime | None
     created_at: datetime
+    #: The reseller whose shop they bought in; null for the platform's own.
+    #: The same Telegram id can be in both, and the list showed two
+    #: identical rows with nothing to tell them apart.
+    reseller_id: uuid.UUID | None = None
 
     @classmethod
     def of(cls, user: User) -> CustomerResponse:
@@ -58,6 +89,7 @@ class CustomerResponse(ApiModel):
             suspended_reason=user.suspended_reason,
             last_seen_at=user.last_seen_at,
             created_at=user.created_at,
+            reseller_id=user.reseller_id,
         )
 
 
@@ -103,10 +135,8 @@ async def list_customers(
     summary="One customer, with their counts",
     dependencies=[Depends(requires(Permission.USERS_READ))],
 )
-async def get_customer(customer_id: uuid.UUID, scope: ScopeDep) -> CustomerDetail:
-    user = await scope.users.get(customer_id)
-    if user is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Customer not found.")
+async def get_customer(customer_id: str, scope: ScopeDep) -> CustomerDetail:
+    user = await _customer(scope, customer_id)
 
     _, subscription_count = await scope.subscriptions.search(user_id=user.telegram_id, limit=1)
     order_count = await scope.orders.count_for_user(user.telegram_id)
@@ -124,11 +154,9 @@ async def get_customer(customer_id: uuid.UUID, scope: ScopeDep) -> CustomerDetai
     dependencies=[Depends(requires(Permission.USERS_SUSPEND))],
 )
 async def suspend_customer(
-    customer_id: uuid.UUID, payload: SuspendRequest, scope: ScopeDep
+    customer_id: str, payload: SuspendRequest, scope: ScopeDep
 ) -> CustomerResponse:
-    user = await scope.users.get(customer_id)
-    if user is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Customer not found.")
+    user = await _customer(scope, customer_id)
     user.suspend(reason=payload.reason)
     await scope.users.update(user)
     await scope.session.commit()
@@ -143,10 +171,8 @@ async def suspend_customer(
     summary="Unblock a customer",
     dependencies=[Depends(requires(Permission.USERS_SUSPEND))],
 )
-async def reinstate_customer(customer_id: uuid.UUID, scope: ScopeDep) -> CustomerResponse:
-    user = await scope.users.get(customer_id)
-    if user is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Customer not found.")
+async def reinstate_customer(customer_id: str, scope: ScopeDep) -> CustomerResponse:
+    user = await _customer(scope, customer_id)
     user.reinstate()
     await scope.users.update(user)
     return CustomerResponse.of(user)
@@ -166,7 +192,7 @@ class DirectMessageRequest(ApiModel):
     dependencies=[Depends(requires(Permission.BROADCAST_SEND))],
 )
 async def message_customer(
-    customer_id: uuid.UUID,
+    customer_id: str,
     payload: DirectMessageRequest,
     scope: ScopeDep,
     container: ContainerDep,
@@ -185,9 +211,7 @@ async def message_customer(
     settled by the time this returns is that the message was accepted and
     recorded.
     """
-    user = await scope.users.get(customer_id)
-    if user is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Customer not found.")
+    user = await _customer(scope, customer_id)
 
     telegram_id = user.telegram_id
     message = RenderedMessage(

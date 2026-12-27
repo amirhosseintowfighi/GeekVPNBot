@@ -134,6 +134,9 @@ def _summary_dict(summary: Any, person: Person | None = None) -> dict[str, Any]:
         "userId": summary.user_id,
         "customerName": person.display_name if person else None,
         "customerUsername": person.username if person else None,
+        # What the customer link opens. The Telegram id above answered 422 on
+        # the user page, which asks for a customer by their own id.
+        "customerId": str(person.customer_id) if person and person.customer_id else None,
         "reference": summary.reference,
         "category": summary.category.value,
         "priority": summary.priority.value,
