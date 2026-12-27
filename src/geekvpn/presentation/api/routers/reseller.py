@@ -38,6 +38,7 @@ from geekvpn.presentation.api.routers.admin_channels import (
     reject_unreachable,
 )
 from geekvpn.presentation.api.security import CurrentAdmin, ScopeDep, requires
+from geekvpn.presentation.bot.ui import copy as C
 from geekvpn.presentation.bot.ui.text import MENU_BUTTON_MINI_APP
 
 #: Digits only, 16 to 19 of them - the same shape the operator endpoint
@@ -364,6 +365,51 @@ async def set_retail(
         reseller.id, await scope.catalog_plans.list_all(published_only=True)
     )
     return [PriceRow(**row) for row in rows]
+
+
+# -- the words their bot says ----------------------------------------------
+
+
+@router.get(
+    "/texts",
+    response_model=list[TextRow],
+    dependencies=[Depends(requires(Permission.RESELLER_PORTAL))],
+)
+async def my_texts(scope: ScopeDep, admin: CurrentAdmin) -> list[TextRow]:
+    """Every screen they may reword, and what their bot says on it now.
+
+    The portal's texts card called this and `PUT /texts/{key}` from the day it
+    was built, and neither existed: the card never loaded, and the storage
+    behind it (`set_text`) had no caller at all.
+    """
+    reseller = await _me(scope, admin)
+    overrides = await scope.resellers.texts(reseller.id)
+    return [
+        TextRow(
+            key=key,
+            label_fa=label,
+            default_fa=C.default_for(key),
+            body_fa=overrides.get(key),
+            placeholders=list(C.placeholders(key)),
+        )
+        for key, label in C.EDITABLE.items()
+    ]
+
+
+@router.put(
+    "/texts/{key}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(requires(Permission.RESELLER_PORTAL))],
+)
+async def set_my_text(key: str, payload: TextRequest, scope: ScopeDep, admin: CurrentAdmin) -> None:
+    """Reword one screen of their bot, or empty it to follow ours again."""
+    reseller = await _me(scope, admin)
+    if key not in C.EDITABLE:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such screen.")
+    problem = C.override_problem(key, payload.body_fa)
+    if problem is not None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, problem)
+    await scope.resellers.set_text(reseller.id, key=key, body_fa=payload.body_fa)
 
 
 @router.put(

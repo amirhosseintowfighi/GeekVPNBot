@@ -185,10 +185,23 @@ differently and the difference is deliberate:
 
 ### Enforcement
 
-`tests/integration/test_admin_api_contract.py` extracts every `${ROOT}/…`
-literal from `admin/src` and diffs it against `create_app()`'s routes. It fails
-on a new mismatch **and** on a `KNOWN_GAPS` entry that has quietly been
-implemented, so the exemption list can only shrink.
+`tests/integration/test_admin_api_contract.py` extracts every path the client
+calls - `${ROOT}/…` templates and plain `/api/v1/…` strings, the reseller
+portal's included - and diffs it against `create_app()`'s routes, verb by verb.
+It fails on a new mismatch **and** on a `KNOWN_GAPS` entry that has quietly
+been implemented, so the exemption list can only shrink.
+
+It also checks every query parameter a `qs(...)` call sends, written out or
+taken from the type of `params`, against the parameters the endpoint declares.
+FastAPI ignores one it does not declare, so a filter sent under the wrong name
+is not an error, only a filter that does nothing: products sent `categoryId`
+(the endpoint reads `category_id`), coupons sent `state` and the dashboard sent
+`days`, and each screen showed the unfiltered answer until this was added.
+
+A customer is opened at `/users/:id` with their own id. The tickets and orders
+lists carry it as `customerId`; `GET /admin/customers/:ref` also resolves a
+Telegram id, to the platform's own customer, so an id pasted from the bot or an
+older link still opens the page.
 
 ### Still missing a backend
 

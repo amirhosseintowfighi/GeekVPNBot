@@ -29,9 +29,15 @@ class DashboardService:
         self._readers = readers
         self._clock = clock
 
-    def build(self) -> OperatorDashboard:
+    def build(self, days: int = DASHBOARD_DAYS) -> OperatorDashboard:
+        """The cards and the revenue chart cover the last ``days``, today included.
+
+        The panel's period selector sent `days` from the start, and this
+        always answered for fourteen: a card labelled thirty days showed
+        fourteen. The action queue is not date-ranged either way.
+        """
         now = self._clock.now()
-        range = DateRange.calendar_days(DASHBOARD_DAYS, now=now)
+        range = DateRange.calendar_days(days, now=now)
         readers = self._readers
 
         revenue = readers.revenue.totals(range)

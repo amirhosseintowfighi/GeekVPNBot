@@ -57,6 +57,45 @@ def placeholders(key: str) -> tuple[str, ...]:
     return tuple(sorted(set(re.findall(r"{(\w+)}", getattr(T, key, "")))))
 
 
+#: What a refused edit is told. Plain, because the panel shows it in a form.
+OVERRIDE_TOO_LONG: Final = "این متن طولانیه. حداکثر {limit} حرف."
+OVERRIDE_MISSING: Final = "این متن باید این‌ها رو نگه داره: {names}"
+OVERRIDE_UNKNOWN: Final = (
+    "این‌ها جای‌گذار این صفحه نیستن: {names}. آکولاد {{ }} فقط برای جای‌گذارهای همین صفحه‌ست."
+)
+OVERRIDE_BROKEN: Final = "آکولادهای { } این متن جفت نیستن. آکولاد اضافه رو بردار."
+#: Under Telegram's 4096 with room for what the screen adds around it.
+OVERRIDE_MAX_LENGTH: Final = 3500
+
+
+def override_problem(key: str, body: str) -> str | None:
+    """Why a shop's wording for `key` cannot be saved, or None when it can.
+
+    The text is rendered with `str.format`, so an unknown `{name}` or a lone
+    brace would raise on every customer who opened that screen. A placeholder
+    the screen needs is refused too, as the platform's own editor refuses it.
+    Empty is always fine: it means "follow ours".
+    """
+    import string
+
+    if not body.strip():
+        return None
+    if len(body) > OVERRIDE_MAX_LENGTH:
+        return OVERRIDE_TOO_LONG.format(limit=OVERRIDE_MAX_LENGTH)
+    try:
+        used = {field for _, field, _, _ in string.Formatter().parse(body) if field is not None}
+    except ValueError:
+        return OVERRIDE_BROKEN
+    allowed = set(placeholders(key))
+    unknown = sorted(used - allowed)
+    if unknown:
+        return OVERRIDE_UNKNOWN.format(names=" ".join(f"{{{name}}}" for name in unknown))
+    missing = sorted(allowed - used)
+    if missing:
+        return OVERRIDE_MISSING.format(names=" ".join(f"{{{name}}}" for name in missing))
+    return None
+
+
 def default_for(key: str) -> str:
     return str(getattr(T, key, ""))
 
@@ -75,4 +114,4 @@ def resolve(scope: Any, key: str) -> str:
     return texts.get(key) or platform.get(key) or default_for(key)
 
 
-__all__ = ["EDITABLE", "default_for", "placeholders", "resolve"]
+__all__ = ["EDITABLE", "default_for", "override_problem", "placeholders", "resolve"]

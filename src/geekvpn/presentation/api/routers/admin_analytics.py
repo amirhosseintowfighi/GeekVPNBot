@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, Query, Response
 from starlette.concurrency import run_in_threadpool
 
 from geekvpn.application.analytics.analytics_service import DEFAULT_DAYS, AnalyticsService
-from geekvpn.application.analytics.dashboard_service import DashboardService
+from geekvpn.application.analytics.dashboard_service import DASHBOARD_DAYS, DashboardService
 from geekvpn.application.analytics.export import CONTENT_TYPE, bundle_csv, filename_for
 from geekvpn.application.analytics.gamification_service import GamificationService
 from geekvpn.application.analytics.marketing import MarketingService
@@ -112,8 +112,10 @@ async def export(
     summary="The operator work queue",
     dependencies=[Depends(requires(Permission.ANALYTICS_VIEW))],
 )
-async def dashboard(container: ContainerDep, admin: CurrentAdmin) -> dict[str, Any]:
-    return await run_report(container, lambda s: s["dashboard"].build().as_dict())
+async def dashboard(
+    container: ContainerDep, admin: CurrentAdmin, days: DaysQuery = DASHBOARD_DAYS
+) -> dict[str, Any]:
+    return await run_report(container, lambda s: s["dashboard"].build(days=days).as_dict())
 
 
 @router.get(
