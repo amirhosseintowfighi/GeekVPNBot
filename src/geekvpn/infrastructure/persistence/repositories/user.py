@@ -7,14 +7,37 @@ from collections.abc import Iterable, Sequence
 
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import InstrumentedAttribute
 
 from geekvpn.domain.identity.enums import Language, UserStatus
 from geekvpn.domain.identity.user import User
 from geekvpn.infrastructure.persistence.models.identity import UserModel
 from geekvpn.infrastructure.persistence.repositories.sync_directory import (
     Person,
-    person_of,
+    people_of,
 )
+
+#: Letters that look alike and are typed differently. Arabic yeh and kaf come
+#: from Telegram and Arabic keyboards; a Persian keyboard types the others.
+_FOLD_FROM = "يىكةۀ"
+_FOLD_TO = "ییکهه"
+_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+_LETTERS = str.maketrans(_FOLD_FROM, _FOLD_TO)
+
+
+def search_words(query: str | None) -> list[str]:
+    """The words of a search, folded the same way the columns are."""
+    words = []
+    for word in (query or "").translate(_DIGITS).translate(_LETTERS).lower().split():
+        word = word.lstrip("@")
+        if word:
+            words.append(word)
+    return words
+
+
+def _folded(column: InstrumentedAttribute[str | None]) -> ColumnElement[str]:
+    """The column lower-cased with the look-alike letters made one."""
+    return func.translate(func.lower(func.coalesce(column, "")), _FOLD_FROM, _FOLD_TO)
 
 
 class SqlAlchemyUserRepository:
@@ -35,22 +58,30 @@ class SqlAlchemyUserRepository:
     ) -> tuple[Sequence[User], int]:
         """The customer list for the admin panel, with the unpaged total.
 
-        ``query`` matches the username or either name part. Telegram ids are
-        matched exactly when the term is numeric, because a partial id is never
-        what an operator means.
+        ``query`` is the panel's one search box, read the way an operator types
+        into it. Every word must match somewhere - username, first or last
+        name, the name the customer chose, or the Telegram id exactly - so a
+        full name finds the person in either order. A leading ``@`` is the
+        handle, not part of it. Persian and Arabic digits are digits, and
+        ی/ي and ک/ك are the same letter: Telegram often stores the Arabic
+        forms a Persian keyboard does not type, and searching «مریم» used to
+        miss a مريم standing in the list.
         """
         filters: list[ColumnElement[bool]] = []
         if status is not None:
             filters.append(UserModel.status == status.value)
-        if query:
-            term = f"%{query}%"
+        for word in search_words(query):
             matches: list[ColumnElement[bool]] = [
-                UserModel.username.ilike(term),
-                UserModel.first_name.ilike(term),
-                UserModel.last_name.ilike(term),
+                _folded(column).contains(word, autoescape=True)
+                for column in (
+                    UserModel.username,
+                    UserModel.first_name,
+                    UserModel.last_name,
+                    UserModel.preferred_name,
+                )
             ]
-            if query.isdigit():
-                matches.append(UserModel.telegram_id == int(query))
+            if word.isdigit():
+                matches.append(UserModel.telegram_id == int(word))
             filters.append(or_(*matches))
 
         total = int(
@@ -110,7 +141,7 @@ class SqlAlchemyUserRepository:
             .scalars()
             .all()
         )
-        return {row.telegram_id: person_of(row) for row in rows}
+        return people_of(rows)
 
     async def list_for_reseller(
         self, reseller_id: uuid.UUID, *, limit: int = 50, offset: int = 0

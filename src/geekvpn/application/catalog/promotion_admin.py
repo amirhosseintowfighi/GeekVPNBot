@@ -9,6 +9,7 @@ able to rewrite the product catalogue.
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 from typing import Any
 
 from geekvpn.application.catalog.commands import (
@@ -51,6 +52,21 @@ def _build_scope(command: ScopeCommand) -> PromotionScope:
     )
 
 
+#: Read whole and filtered here: a shop has tens of codes, not thousands, and
+#: "expired" is the coupon's own window against the clock, not a column.
+_ALL_COUPONS = 5000
+
+
+def coupon_state(coupon: Coupon, *, now: datetime) -> str:
+    """``active``, ``expired``, ``archived`` or ``draft``, as the panel shows it."""
+    if coupon.state is PublicationState.ARCHIVED:
+        return "archived"
+    if coupon.state is PublicationState.DRAFT:
+        return "draft"
+    ends_at = coupon.window.ends_at
+    return "expired" if ends_at is not None and ends_at <= now else "active"
+
+
 class PromotionAdminService:
     def __init__(
         self,
@@ -68,11 +84,28 @@ class PromotionAdminService:
     # -- coupons -----------------------------------------------------------
 
     async def list_coupons(
-        self, *, active_only: bool = False, limit: int = 50, offset: int = 0
+        self,
+        *,
+        active_only: bool = False,
+        state: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
     ) -> list[Coupon]:
-        return list(
-            await self._coupons.list_all(active_only=active_only, limit=limit, offset=offset)
-        )
+        """Coupons, newest first, optionally narrowed to what the panel filters by.
+
+        ``state`` is the panel's own vocabulary: ``active`` (published and its
+        window not over), ``expired`` (published, window over) and
+        ``archived``. The panel sent it from the start and the endpoint only
+        understood ``active_only``, so every filter showed the same list.
+        """
+        if state is None:
+            return list(
+                await self._coupons.list_all(active_only=active_only, limit=limit, offset=offset)
+            )
+        now = self._clock.now()
+        everything = await self._coupons.list_all(limit=_ALL_COUPONS)
+        matching = [coupon for coupon in everything if coupon_state(coupon, now=now) == state]
+        return matching[offset : offset + limit]
 
     async def create_coupon(
         self, command: CreateCouponCommand, *, actor_id: uuid.UUID | None = None

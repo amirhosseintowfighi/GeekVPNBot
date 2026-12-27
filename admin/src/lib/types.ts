@@ -184,6 +184,8 @@ export interface DashboardSummary {
 
 /** GET /api/v1/admin/customers - CustomerResponse. */
 export interface UserRow {
+  /** The reseller's shop they belong to; null for the platform's own. */
+  resellerId: string | null
   id: string
   telegramId: number
   username: string | null
@@ -241,6 +243,8 @@ export interface AdminSubscriptionRow {
 
 /** GET /api/v1/admin/orders - OrderResponse. */
 export interface OrderRow {
+  /** The customer's own id, what /users/:id opens. Null when they have no row. */
+  customerId: string | null
   id: string
   number: string
   userId: number
@@ -523,6 +527,8 @@ export interface WalletTransactionRow {
 
 /** GET /api/v1/admin/tickets - routers/admin_support.py. */
 export interface AdminTicketRow {
+  /** The customer's own id, what /users/:id opens. Null when they have no row. */
+  customerId: string | null
   ticketId: string
   userId: number
   /**

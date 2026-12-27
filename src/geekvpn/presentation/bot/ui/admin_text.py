@@ -108,11 +108,15 @@ ONLY_SUPER_ADMIN: Final = "\u0641\u0642\u0637 \u0645\u062f\u06cc\u0631 \u0627\u0
 
 BTN_CUSTOMER: Final = "🔍 جستجوی کاربر"
 CUSTOMER_ASK_ID: Final = (
-    "\u0634\u0646\u0627\u0633\u0647\u0654 \u0639\u062f\u062f\u06cc \u062a\u0644\u06af\u0631\u0627\u0645 \u06a9\u0627\u0631\u0628\u0631 \u0631\u0648 \u0628\u0641\u0631\u0633\u062a.\n"
+    "شناسهٔ عددی تلگرام، نام کاربری (با یا بی @) یا اسم کاربر رو بفرست.\n"
     "\n"
-    "\u06cc\u0627 \u06cc\u0647 \u067e\u06cc\u0627\u0645 \u0627\u0632 \u062e\u0648\u062f\u0634 \u0631\u0648 \u0647\u0645\u06cc\u0646\u200c\u062c\u0627 \u0641\u0648\u0631\u0648\u0627\u0631\u062f \u06a9\u0646."
+    "یا یه پیام از خودش رو همین‌جا فوروارد کن."
 )
-CUSTOMER_NOT_FOUND: Final = "\u06a9\u0627\u0631\u0628\u0631\u06cc \u0628\u0627 \u0627\u06cc\u0646 \u0634\u0646\u0627\u0633\u0647 \u067e\u06cc\u062f\u0627 \u0646\u0634\u062f."
+CUSTOMER_NOT_FOUND: Final = "کاربری با این مشخصات پیدا نشد."
+#: More than one match for a name or a username. Each is a button.
+CUSTOMER_PICK: Final = "چند نفر پیدا شدن؛ کدوم؟"
+#: On a ticket: opens the customer it is from.
+BTN_OPEN_CUSTOMER: Final = "👤 مشتری"
 CUSTOMER_CARD: Final = (
     "👤 <b>{name}</b>\n\n"
     "شناسه: <code>{telegram_id}</code>\n"

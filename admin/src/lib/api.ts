@@ -407,8 +407,11 @@ export const api = {
       publish: state === 'published',
     }),
 
-  products: (params: { categoryId?: string; state?: string }) =>
-    fetcher<ProductRow[]>(`${ROOT}/catalog/products${qs(params)}`),
+  // `category_id`, the name the endpoint reads. `qs(params)` sent
+  // `categoryId`, which FastAPI ignores without a word, so picking a category
+  // showed every product of every category.
+  products: (params: { categoryId?: string }) =>
+    fetcher<ProductRow[]>(`${ROOT}/catalog/products${qs({ category_id: params.categoryId })}`),
   saveProduct: (body: Partial<ProductRow>) =>
     mutate<ProductRow>('POST', `${ROOT}/catalog/products`, body),
   // PUT with `{publish}`, which is what the route declares. This was POST with

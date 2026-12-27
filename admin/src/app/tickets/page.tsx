@@ -113,7 +113,9 @@ export default function TicketsPage() {
                       </TableCell>
                       <TableCell>
                         <Link
-                          href={'/users/' + ticket.userId}
+                          // The customer's own id; the Telegram id is the fallback for a
+                          // customer with no row, which the user page also resolves.
+                          href={'/users/' + (ticket.customerId ?? ticket.userId)}
                           className="hover:underline"
                         >
                           {ticket.customerName ?? faNumber(ticket.userId)}

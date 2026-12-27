@@ -21,6 +21,9 @@ class Row:
         self.username = fields.get("username")
         self.first_name = fields.get("first_name")
         self.last_name = fields.get("last_name")
+        # Every real user row has both; the directory reads them now.
+        self.id = fields.get("id")
+        self.reseller_id = fields.get("reseller_id")
 
 
 def test_both_names_are_joined() -> None:
@@ -75,7 +78,9 @@ def test_both_directories_build_the_name_the_same_way() -> None:
     )
     async_source = (repositories / "user.py").read_text(encoding="utf-8")
 
-    assert "person_of" in async_source, "the async lookup builds its own Person"
+    # Both go through `people_of`, which builds each row with `person_of` and
+    # also picks the same row for an id two shops share.
+    assert "people_of" in async_source, "the async lookup builds its own Person"
 
     builders = [
         node

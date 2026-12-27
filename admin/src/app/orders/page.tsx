@@ -161,7 +161,10 @@ export default function OrdersPage() {
                       </TableCell>
 
                       <TableCell>
-                        <Link href={'/users/' + order.userId} className="hover:underline">
+                        <Link
+                          href={'/users/' + (order.customerId ?? order.userId)}
+                          className="hover:underline"
+                        >
                           {order.customerName ?? order.userId}
                         </Link>
                         {order.customerUsername ? (

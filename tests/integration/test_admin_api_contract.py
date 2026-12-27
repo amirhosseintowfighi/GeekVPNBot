@@ -38,19 +38,31 @@ KNOWN_GAPS: frozenset[str] = frozenset()
 _TEMPLATE = re.compile(r"\$\{(?:[^{}]|\{[^{}]*\})*\}")
 
 
+#: A path the client writes out: `${ROOT}/...` in a template, or a plain
+#: `/api/v1/...` string. The reseller portal writes the second kind, and only
+#: the first was ever checked - so its texts card called two endpoints that
+#: did not exist, and this test passed.
+_PATH = re.compile(
+    r"(?:fetcher|mutate)<[^(]*>\(\s*(?:'[A-Z]+',\s*)?[`']"
+    r"(\$\{ROOT\}/[^`']*|/api/v1/[^`']*)[`']"
+)
+
+
+def _normalise(raw: str) -> str:
+    # A trailing `${qs(...)}` or `?a=b` is a query string, not a path segment.
+    path = raw.split("${qs")[0].split("?")[0]
+    # Expand ${ROOT} before collapsing the rest, or the prefix itself becomes
+    # an {id} segment.
+    path = path.replace("${ROOT}", f"{API_V1_PREFIX}/admin")
+    return _TEMPLATE.sub("{id}", path).rstrip("/")
+
+
 def called_paths() -> set[str]:
-    """Every `${ROOT}/...` template literal the admin client builds."""
+    """Every API path the admin client builds."""
     found: set[str] = set()
     for file in ADMIN_SRC.rglob("*.ts"):
-        # Up to the closing backtick, not to the first bracket: a path can
-        # contain a call, as `${encodeURIComponent(key)}` does.
-        for raw in re.findall(r"`(\$\{ROOT\}/[^`]*)`", file.read_text(encoding="utf-8")):
-            # A trailing `${qs(...)}` is a query string, not a path segment.
-            path = raw.split("${qs")[0]
-            # Expand ${ROOT} before collapsing the rest, or the prefix itself
-            # becomes an {id} segment.
-            path = path.replace("${ROOT}", f"{API_V1_PREFIX}/admin")
-            found.add(_TEMPLATE.sub("{id}", path).rstrip("/"))
+        for raw in _PATH.findall(file.read_text(encoding="utf-8")):
+            found.add(_normalise(raw))
     return found
 
 
@@ -60,12 +72,11 @@ def client_calls() -> set[tuple[str, str]]:
     Read-only calls go through `fetcher`, which is GET by construction, so only
     the mutations can disagree about the verb.
     """
-    pattern = re.compile(r"mutate<[^>]*>\(\s*'(POST|PUT|PATCH|DELETE)',\s*`([^`]+)`")
+    pattern = re.compile(r"mutate<[^(]*>\(\s*'(POST|PUT|PATCH|DELETE)',\s*[`']([^`']+)[`']")
     found: set[tuple[str, str]] = set()
     for file in ADMIN_SRC.rglob("*.ts"):
         for method, raw in pattern.findall(file.read_text(encoding="utf-8")):
-            path = raw.split("${qs")[0].replace("${ROOT}", f"{API_V1_PREFIX}/admin")
-            found.add((method, _TEMPLATE.sub("{id}", path).rstrip("/")))
+            found.add((method, _normalise(raw)))
     return found
 
 
@@ -344,3 +355,77 @@ def test_the_receipt_endpoint_reads_the_file_id_from_the_payment() -> None:
 
     assert "scope.payments.get(payment_id)" in receipt
     assert "file_id: str" not in receipt.split("async def payment_receipt")[1][:400]
+
+
+# -- query parameters ---------------------------------------------------------------
+#
+# FastAPI ignores a query parameter it does not declare, so a filter sent under
+# the wrong name is not an error - it is a filter that does nothing. Three
+# screens had one: products sent `categoryId` (the endpoint reads
+# `category_id`), coupons sent `state` (it read `active_only`), and the
+# dashboard sent `days` (it took none). Each showed the unfiltered answer.
+
+_QS_CALL = re.compile(r"fetcher<[^(]*>\(\s*`([^`]*?)\$\{qs\((\{.*?\}|params)\)\}`", re.S)
+_PARAMS_TYPE = re.compile(r"[(,]\s*params:\s*\{([^}]*)\}")
+#: A key, written `key: value` or as the shorthand `{ key }`.
+_KEY = re.compile(r"(?:^|[,{\s])([a-zA-Z_]\w*)\s*(?=[:,}?]|$)")
+
+
+def _query_keys(source: str, start: int, argument: str) -> set[str]:
+    """The keys a `qs(...)` call sends: written out, or the type of `params`."""
+    if argument != "params":
+        return {
+            key
+            for key in _KEY.findall(argument.strip("{}"))
+            # `key: value` pairs and `key` shorthands; values are not keys.
+            if not key[0].isupper()
+        } - {"params"}
+    signature = list(_PARAMS_TYPE.finditer(source, 0, start))[-1]
+    return {
+        line.split(":")[0].strip().rstrip("?")
+        for line in re.split(r"[;\n]", signature.group(1))
+        if ":" in line
+    }
+
+
+def query_calls() -> list[tuple[str, set[str]]]:
+    found = []
+    for file in ADMIN_SRC.rglob("*.ts"):
+        source = file.read_text(encoding="utf-8")
+        for match in _QS_CALL.finditer(source):
+            # Only the key half of each `key: value` pair.
+            argument = match.group(2)
+            if argument != "params":
+                argument = re.sub(r":\s*[^,}]+", "", argument)
+            found.append((_normalise(match.group(1)), _query_keys(source, match.start(), argument)))
+    return found
+
+
+def declared_query_parameters() -> dict[str, set[str]]:
+    declared: dict[str, set[str]] = {}
+    for path, operations in create_app().openapi()["paths"].items():
+        names = {
+            parameter["name"]
+            for operation in operations.values()
+            for parameter in operation.get("parameters", [])
+            if parameter["in"] == "query"
+        }
+        declared[_TEMPLATE.sub("{id}", re.sub(r"\{[^}]*\}", "{id}", path))] = names
+    return declared
+
+
+def test_the_query_calls_were_found() -> None:
+    assert len(query_calls()) > 10
+
+
+def test_every_query_parameter_the_panel_sends_is_one_the_endpoint_reads() -> None:
+    declared = declared_query_parameters()
+    # Pagination the client turns into limit/offset before sending.
+    client_side = {"page", "pageSize"}
+    unread = [
+        f"{path}: {sorted(keys - declared.get(path, set()) - client_side)}"
+        for path, keys in query_calls()
+        if keys - declared.get(path, set()) - client_side
+    ]
+
+    assert not unread, "Sent and silently ignored:\n  " + "\n  ".join(unread)

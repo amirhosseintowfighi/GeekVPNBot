@@ -127,7 +127,10 @@ export default function OrderDetailPage() {
               </Row>
             ) : null}
             <Row labelFa={'کاربر'}>
-              <Link href={'/users/' + data.userId} className="text-primary hover:underline">
+              <Link
+                href={'/users/' + (data.customerId ?? data.userId)}
+                className="text-primary hover:underline"
+              >
                 {data.customerName ?? faNumber(data.userId)}
                 {data.customerUsername ? (
                   <span dir="ltr" className="text-muted-foreground">

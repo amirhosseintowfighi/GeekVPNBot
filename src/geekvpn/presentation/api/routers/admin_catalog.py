@@ -17,6 +17,7 @@ Two conventions carried over from Phase 2:
 from __future__ import annotations
 
 import uuid
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, status
 
@@ -620,11 +621,14 @@ def _coupon_command(payload: CouponCreateRequest) -> CreateCouponCommand:
 async def list_coupons(
     scope: ScopeDep,
     active_only: bool = Query(default=False),
+    state: Literal["active", "expired", "archived", "draft"] | None = Query(
+        default=None, description="What the panel's filter shows; overrides active_only."
+    ),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> list[CouponAdminResponse]:
     coupons = await scope.promotions.list_coupons(
-        active_only=active_only, limit=limit, offset=offset
+        active_only=active_only, state=state, limit=limit, offset=offset
     )
     return [_coupon_view(c) for c in coupons]
 
