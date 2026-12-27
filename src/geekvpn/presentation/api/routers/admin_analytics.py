@@ -61,7 +61,7 @@ async def run_report[T](container: ContainerDep, work: Callable[[Any], T]) -> T:
     """Run one synchronous report off the event loop and always close its session."""
     services = analytics_services(container)
 
-    def _call() -> Any:
+    def _call() -> T:
         try:
             return work(services)
         finally:
@@ -80,7 +80,10 @@ async def bundle(
     admin: CurrentAdmin,
     days: DaysQuery = DEFAULT_DAYS,
 ) -> dict[str, Any]:
-    return await run_report(container, lambda s: s["analytics"].bundle(days=days).as_dict())
+    report: dict[str, Any] = await run_report(
+        container, lambda s: s["analytics"].bundle(days=days).as_dict()
+    )
+    return report
 
 
 @router.get(
@@ -115,7 +118,10 @@ async def export(
 async def dashboard(
     container: ContainerDep, admin: CurrentAdmin, days: DaysQuery = DASHBOARD_DAYS
 ) -> dict[str, Any]:
-    return await run_report(container, lambda s: s["dashboard"].build(days=days).as_dict())
+    report: dict[str, Any] = await run_report(
+        container, lambda s: s["dashboard"].build(days=days).as_dict()
+    )
+    return report
 
 
 @router.get(
