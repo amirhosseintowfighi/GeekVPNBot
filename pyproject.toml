@@ -25,7 +25,6 @@ dependencies = [
   # Telegram is only reachable through the proxy.
   "aiohttp-socks>=0.10",
   "structlog>=24.4.0",
-  "orjson>=3.10.0",
   # Phase 2 - authentication.
   "pyjwt>=2.10.0",        # access tokens; algorithm pinning support
   "argon2-cffi>=23.1.0",  # admin password hashing (Argon2id)
